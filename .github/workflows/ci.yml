@@ -263,8 +263,12 @@ jobs:
           # 候选框、任务栏的截图（下面的 artifact 里看画得对不对）
           $env:WOWTYPE_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP 'screenshots'
           New-Item -ItemType Directory -Force -Path $env:WOWTYPE_SCREENSHOT_DIR | Out-Null
-          $p = Start-Process $typing -Wait -PassThru -NoNewWindow
+          $typingOutput = Join-Path $env:RUNNER_TEMP 'typing-test.log'
+          $typingError = Join-Path $env:RUNNER_TEMP 'typing-test-error.log'
+          $p = Start-Process $typing -Wait -PassThru -NoNewWindow -RedirectStandardOutput $typingOutput -RedirectStandardError $typingError
           if ($p.ExitCode -ne 0) {
+            Get-Content $typingOutput -ErrorAction SilentlyContinue
+            Get-Content $typingError -ErrorAction SilentlyContinue
             Get-Content (Join-Path $env:LOCALAPPDATA 'WowType\wowtype.log') -Tail 200 -ErrorAction SilentlyContinue
             throw "打字测试有 $($p.ExitCode) 项没过"
           }

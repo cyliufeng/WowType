@@ -428,18 +428,29 @@ void edgeTest(bool chrome = false) {
             const wchar_t *browser = chrome ? L"Chrome" : L"Edge";
             edgeClear();
             typeKeys("nihao");
+            // Chromium 的异步 TSF 编辑会话要等应用线程处理，不能假定最后一个按键的 60ms 等待足够。
+            for (int attempt = 0; attempt < 100 && !candidatesShown(); ++attempt) {
+                pump(20);
+            }
             check(candidatesShown(), narrow(std::wstring(browser) + L" 里切换前显示候选词").c_str());
             sendKey(VK_LSHIFT, false);
             pump(15);
             sendKey(VK_LSHIFT, true);
             pump(15);
             check(!candidatesShown(), narrow(std::wstring(browser) + L" 里松开 Shift 后立即收起旧候选").c_str());
-            pump(100);
             wchar_t title[512] = {};
-            GetWindowTextW(g_edge, title, 512);
-            check(std::wstring(title).find(L"wt[nihao] committed") == 0,
+            bool committed = false;
+            for (int attempt = 0; attempt < 100 && !committed; ++attempt) {
+                pump(20);
+                GetWindowTextW(g_edge, title, 512);
+                committed = std::wstring(title).find(L"wt[nihao] committed") == 0;
+            }
+            check(committed,
                   narrow(std::wstring(browser) + L" 里切换时原样上屏未选拼音").c_str(), title);
             typeKeys("abc");
+            for (int attempt = 0; attempt < 100 && edgeText() != L"nihaoabc"; ++attempt) {
+                pump(20);
+            }
             check(edgeText() == L"nihaoabc", narrow(std::wstring(browser) + L" 里切换后按英文直接输入").c_str(), edgeText());
         }
     }
