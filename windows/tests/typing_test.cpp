@@ -315,12 +315,13 @@ void edgeClear() {
     pump(300);
 }
 
-void edgeTest() {
+void edgeTest(bool chrome = false) {
     wchar_t programFiles[MAX_PATH] = {};
     std::wstring edge;
     for (const wchar_t *var : {L"ProgramFiles(x86)", L"ProgramFiles"}) {
         if (GetEnvironmentVariableW(var, programFiles, MAX_PATH) > 0) {
-            const std::wstring path = std::wstring(programFiles) + L"\\Microsoft\\Edge\\Application\\msedge.exe";
+            const std::wstring path = std::wstring(programFiles) + (chrome ? L"\\Google\\Chrome\\Application\\chrome.exe"
+                                                                           : L"\\Microsoft\\Edge\\Application\\msedge.exe");
             if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 edge = path;
                 break;
@@ -328,7 +329,11 @@ void edgeTest() {
         }
     }
     if (edge.empty()) {
-        std::printf("skip Edge（没装）\n");
+        if (chrome) {
+            check(false, "找到用于 Shift 回归测试的 Google Chrome");
+        } else {
+            std::printf("skip Edge（没装）\n");
+        }
         return;
     }
     wchar_t temp[MAX_PATH] = {};
@@ -339,7 +344,8 @@ void edgeTest() {
             "<!doctype html><meta charset=utf-8><title>wt-ready</title>"
             "<textarea id=t autofocus style='width:90%;height:200px;font-size:24px'></textarea>"
             "<script>const t=document.getElementById('t');t.focus();"
-            "t.addEventListener('input',()=>{document.title='wt['+t.value+']'});</script>";
+            "t.addEventListener('input',()=>{document.title='wt['+t.value+']'});"
+            "t.addEventListener('compositionend',()=>{document.title='wt['+t.value+'] committed'});</script>";
         FILE *f = _wfopen(page.c_str(), L"wb");
         if (f) {
             std::fputs(html, f);
@@ -418,6 +424,24 @@ void edgeTest() {
         typeKeys("nihao,");
         pump(500);
         check(edgeText() == L"你好，", "Edge 里打字途中按逗号", edgeText());
+        {
+            const wchar_t *browser = chrome ? L"Chrome" : L"Edge";
+            edgeClear();
+            typeKeys("nihao");
+            check(candidatesShown(), narrow(std::wstring(browser) + L" 里切换前显示候选词").c_str());
+            sendKey(VK_LSHIFT, false);
+            pump(15);
+            sendKey(VK_LSHIFT, true);
+            pump(15);
+            check(!candidatesShown(), narrow(std::wstring(browser) + L" 里松开 Shift 后立即收起旧候选").c_str());
+            pump(100);
+            wchar_t title[512] = {};
+            GetWindowTextW(g_edge, title, 512);
+            check(std::wstring(title).find(L"wt[nihao] committed") == 0,
+                  narrow(std::wstring(browser) + L" 里切换时原样上屏未选拼音").c_str(), title);
+            typeKeys("abc");
+            check(edgeText() == L"nihaoabc", narrow(std::wstring(browser) + L" 里切换后按英文直接输入").c_str(), edgeText());
+        }
     }
     PostMessageW(g_edge, WM_CLOSE, 0, 0);
     if (WaitForSingleObject(process.hProcess, 5000) == WAIT_TIMEOUT) {
@@ -579,8 +603,26 @@ int main(int argc, char **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // 输入法把每个按键回调记进日志：没过的时候 CI 打出来看
     SetEnvironmentVariableW(L"WOWTYPE_DEBUG_KEYS", L"1");
-    g_startupProfile = argc == 2 && std::string(argv[1]) == "--startup-profile";
+    const std::string option = argc == 2 ? argv[1] : "";
+    g_startupProfile = option == "--startup-profile";
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (option == "--chrome-shift" || option == "--edge-shift") {
+        wchar_t temp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, temp);
+        const std::wstring data = std::wstring(temp) + L"wowtype-browser-shift-" +
+                                  std::to_wstring(GetCurrentProcessId());
+        CreateDirectoryW(data.c_str(), nullptr);
+        const std::wstring config = data + L"\\wowtype.conf";
+        FILE *file = nullptr;
+        if (_wfopen_s(&file, config.c_str(), L"wb") == 0 && file) {
+            std::fputs("ShiftSwitchImmediately=True\nCheckUpdate=False\nTypingStats=False\n", file);
+            std::fclose(file);
+        }
+        SetEnvironmentVariableW(L"WOWTYPE_DATA_DIR", data.c_str());
+        edgeTest(option == "--chrome-shift");
+        CoUninitialize();
+        return g_failures;
+    }
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof wc;
@@ -867,7 +909,9 @@ int main(int argc, char **argv) {
     pump(500);
 
     // Edge：另一个进程，用户的切法（Win + 空格）
-    edgeTest();
+    if (option != "--edit-only") {
+        edgeTest();
+    }
 
     std::printf(g_failures ? "\n%d 项没过\n" : "\nwindows typing ok\n", g_failures);
     legacy.Reset();

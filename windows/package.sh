@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 打 Windows 安装包（zip）：输入法 DLL + 数据 + 安装脚本。CI 的 Windows 任务在 Git Bash 里跑，Linux 上也能跑（只拼文件）。
 #
-#   windows/package.sh <数据目录> <wowtype.dll> [输出目录]
+#   windows/package.sh <数据目录> <wowtype.dll> [输出目录] [32 位 wowtype.dll（x64 包需要）]
 #
 # 数据目录是 scripts/make-data.sh + scripts/make-wubi.sh 的输出（和 macos/build.sh 一样）。
 # 产物：<输出目录>/WowType-<版本>-windows-x64/（解开后的样子）和同名 .zip。
@@ -17,6 +17,12 @@ OUT=${3:-dist/windows}
 VERSION=${WOWTYPE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)}
 # x64 或 arm64（DLL 要和应用进程一样的架构）
 ARCH=${WOWTYPE_WINDOWS_ARCH:-x64}
+X86_DLL=${4:-}
+
+if [[ "$ARCH" == x64 && ! -f "$X86_DLL" ]]; then
+  echo "x64 安装包需要 32 位 wowtype.dll（第四个参数）" >&2
+  exit 1
+fi
 
 for f in lexicon.tsv english.txt wubi86.tsv WUBI-LICENSE WUBI-AUTHORS WUBI-SOURCE.txt; do
   [[ -f "$DATA/$f" ]] || { echo "数据目录里没有 $f" >&2; exit 1; }
@@ -27,6 +33,7 @@ pkg=$OUT/$name
 rm -rf "$pkg" "$OUT/$name.zip"
 mkdir -p "$pkg/data"
 cp "$DLL" "$pkg/wowtype.dll"
+if [[ "$ARCH" == x64 ]]; then cp "$X86_DLL" "$pkg/wowtype-x86.dll"; fi
 if [[ -f "$SETTINGS" ]]; then cp "$SETTINGS" "$pkg/"; fi
 cp windows/install.ps1 "$pkg/"
 cp "$DATA/lexicon.tsv" "$DATA/english.txt" "$DATA/wubi86.tsv" "$pkg/data/"
@@ -56,7 +63,7 @@ WowType ${VERSION}（Windows ${ARCH}，开发中的第一阶段，没有在很�
 EOF
 
 # 安装包里只能有这些文件
-allowed='^(wowtype\.dll|wowtype-settings\.exe|install\.ps1|README\.txt|data|data/(lexicon\.tsv|english\.txt|words\.lm|nnlm\.bin|s2t\.tsv|wubi86\.tsv|OPENCC-LICENSE|DATA-LICENSE|DATA-SOURCE\.txt|DATA-VERSION|DATA-MANIFEST|DATA-WUBI-LICENSE|DATA-WUBI-AUTHORS|DATA-WUBI-SOURCE\.txt))$'
+allowed='^(wowtype(-x86)?\.dll|wowtype-settings\.exe|install\.ps1|README\.txt|data|data/(lexicon\.tsv|english\.txt|words\.lm|nnlm\.bin|s2t\.tsv|wubi86\.tsv|OPENCC-LICENSE|DATA-LICENSE|DATA-SOURCE\.txt|DATA-VERSION|DATA-MANIFEST|DATA-WUBI-LICENSE|DATA-WUBI-AUTHORS|DATA-WUBI-SOURCE\.txt))$'
 bad=$(cd "$pkg" && find . -mindepth 1 | sed 's#^\./##' | grep -Ev "$allowed" || true)
 if [[ -n "$bad" ]]; then
   echo "安装包里有不该带的文件：" >&2

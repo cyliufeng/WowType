@@ -138,6 +138,7 @@ const std::vector<SettingDef> &settingDefs() {
         {"WubiAutoCommit", T::Bool, "True"},
         {"WubiHint", T::Bool, "True"},
         {"ShiftToggle", T::Enum, "Both", 0, 0, {"Both", "Left", "Right", "Off"}},
+        {"ShiftSwitchImmediately", T::Bool, "False"},
         {"InitialMode", T::Enum, "Chinese", 0, 0, {"Chinese", "English", "Last"}},
         {"WindowMode", T::Enum, "Same", 0, 0, {"Same", "Chinese", "English"}},
         {"Traditional", T::Bool, "False"},

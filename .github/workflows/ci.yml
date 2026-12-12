@@ -117,6 +117,14 @@ jobs:
         run: |
           cmake -S windows -B build/windows -A x64 -DWOWTYPE_CORE_LIB="$(pwd -W)/target/windows/release/wowtype_core.lib"
           cmake --build build/windows --config Release
+      - name: 编 32 位应用用的输入法 DLL
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustup target add i686-pc-windows-msvc
+          cargo build --release --locked -p wowtype-core --lib --target i686-pc-windows-msvc --target-dir target/windows
+          cmake -S windows -B build/windows-x86 -A Win32 -DWOWTYPE_CORE_LIB="$(pwd -W)/target/windows/i686-pc-windows-msvc/release/wowtype_core.lib"
+          cmake --build build/windows-x86 --config Release --target wowtype wowtype-windows-typing-test
       - uses: actions/download-artifact@v4
         with:
           name: data
@@ -136,7 +144,7 @@ jobs:
           "SIGNTOOL=$signtool" >> $env:GITHUB_ENV
           "SIGN_PFX_PATH=$pfx" >> $env:GITHUB_ENV
           & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfx /p $env:SIGN_PASSWORD `
-            build/windows/Release/wowtype.dll build/windows/Release/wowtype-settings.exe
+            build/windows/Release/wowtype.dll build/windows/Release/wowtype-settings.exe build/windows-x86/Release/wowtype.dll
           if ($LASTEXITCODE -ne 0) { throw "签名失败：$LASTEXITCODE" }
       - name: 按键测试（和 macOS、fcitx5 的同名用例一样；小词库 + 真实词库）
         run: |
@@ -179,7 +187,7 @@ jobs:
       - name: 打 zip
         run: |
           if [ "${GITHUB_REF_TYPE}" = tag ]; then export WOWTYPE_VERSION=${GITHUB_REF_NAME#v}; fi
-          windows/package.sh dist/data build/windows/Release/wowtype.dll dist/windows
+          windows/package.sh dist/data build/windows/Release/wowtype.dll dist/windows build/windows-x86/Release/wowtype.dll
       - name: 用安装脚本装一遍、建一个文本服务对象、再卸载
         shell: pwsh
         run: |
@@ -191,6 +199,8 @@ jobs:
           $clsid = 'HKLM:\SOFTWARE\Classes\CLSID\{A895B83F-8F60-4990-A48F-17821E3BC14A}'
           $server = (Get-ItemProperty "$clsid\InprocServer32").'(default)'
           if ($server -ne $dll) { throw "InprocServer32 不对：$server" }
+          $clsid32 = 'HKLM:\SOFTWARE\Classes\WOW6432Node\CLSID\{A895B83F-8F60-4990-A48F-17821E3BC14A}'
+          if ((Get-ItemProperty "$clsid32\InprocServer32").'(default)' -ne (Join-Path $target 'wowtype-x86.dll')) { throw '32 位输入法注册路径不对' }
           $tip = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{A895B83F-8F60-4990-A48F-17821E3BC14A}'
           if (-not (Test-Path $tip)) { throw '没注册到 TSF' }
           Get-ChildItem -Recurse $tip | Select-Object -ExpandProperty Name
@@ -206,6 +216,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File "$pkg\install.ps1" -Uninstall -Target $target
           if ($LASTEXITCODE -ne 0) { throw "卸载失败：$LASTEXITCODE" }
           if (Test-Path $clsid) { throw '卸载以后 CLSID 还在' }
+          if (Test-Path $clsid32) { throw '卸载以后 32 位 CLSID 还在' }
           if (Test-Path -LiteralPath $link) { throw '卸载以后开始菜单里还有快捷方式' }
           if (Test-Path "$tip\LanguageProfile\0x00000804\{8106DB80-2DC6-4558-B368-86D26F78EC68}") { throw '卸载以后 TSF 里还有这个输入法' }
       - name: 编安装程序（Inno Setup）
@@ -231,6 +242,7 @@ jobs:
           $app = Join-Path $env:ProgramFiles 'WowType'
           $dll = Join-Path $app 'wowtype.dll'
           $clsid = 'HKLM:\SOFTWARE\Classes\CLSID\{A895B83F-8F60-4990-A48F-17821E3BC14A}'
+          $clsid32 = 'HKLM:\SOFTWARE\Classes\WOW6432Node\CLSID\{A895B83F-8F60-4990-A48F-17821E3BC14A}'
           $tipProfile = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{A895B83F-8F60-4990-A48F-17821E3BC14A}\LanguageProfile\0x00000804\{8106DB80-2DC6-4558-B368-86D26F78EC68}'
           $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8AF92801-E722-42A0-A358-07EFD5436DF4}_is1'
           $link = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\WowType 设置.lnk'
@@ -240,6 +252,7 @@ jobs:
           }
           Invoke-Setup "$env:RUNNER_TEMP\setup1.log"
           if ((Get-ItemProperty "$clsid\InprocServer32").'(default)' -ne $dll) { throw 'InprocServer32 不对' }
+          if ((Get-ItemProperty "$clsid32\InprocServer32").'(default)' -ne (Join-Path $app 'wowtype-x86.dll')) { throw '32 位输入法注册路径不对' }
           if (-not (Test-Path $tipProfile)) { throw '没注册到 TSF' }
           if (-not (Test-Path -LiteralPath $link)) { throw '开始菜单里没有「WowType 设置」' }
           if (-not (Test-Path $uninstallKey)) { throw '「设置 → 应用」里没有卸载项' }
@@ -255,6 +268,15 @@ jobs:
             Get-Content (Join-Path $env:LOCALAPPDATA 'WowType\wowtype.log') -Tail 200 -ErrorAction SilentlyContinue
             throw "打字测试有 $($p.ExitCode) 项没过"
           }
+          $p = Start-Process $typing -ArgumentList '--edge-shift' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "Chromium 里 Shift 即时切换测试有 $($p.ExitCode) 项没过" }
+          # 32 位 QQ 等桌面应用要由 TSF 加载 x86 DLL。在 32 位 EDIT 和 RichEdit 中也走一遍真实按键。
+          $typing32 = (Resolve-Path build/windows-x86/Release/wowtype-windows-typing-test.exe).Path
+          $screenshots = $env:WOWTYPE_SCREENSHOT_DIR
+          $env:WOWTYPE_SCREENSHOT_DIR = ''
+          $p = Start-Process $typing32 -ArgumentList '--edit-only' -Wait -PassThru -NoNewWindow
+          $env:WOWTYPE_SCREENSHOT_DIR = $screenshots
+          if ($p.ExitCode -ne 0) { throw "32 位打字测试有 $($p.ExitCode) 项没过" }
           # 两个进程（两个应用）之间的学习：B 开着，A 学到 shi 的第三个候选；B 不用重开，再打一次就是 A 学到的
           # 接着 A 用 Ctrl+退格忘掉它：B 也忘了；B 存过盘以后 A 再合并也不会回来
           $peer = Join-Path $env:RUNNER_TEMP 'peer'
@@ -307,6 +329,7 @@ jobs:
           for ($i = 0; $i -lt 60 -and (Test-Path $uninstallKey); $i++) { Start-Sleep 1 }
           if (Test-Path $uninstallKey) { throw '卸载以后卸载项还在' }
           if (Test-Path $clsid) { throw '卸载以后 CLSID 还在' }
+          if (Test-Path $clsid32) { throw '卸载以后 32 位 CLSID 还在' }
           if (Test-Path $tipProfile) { throw '卸载以后 TSF 里还有这个输入法' }
           if (Test-Path -LiteralPath $link) { throw '卸载以后开始菜单里还有快捷方式' }
       - uses: actions/upload-artifact@v4
@@ -909,6 +932,7 @@ jobs:
           - macOS 26 以上：用 Input Source Pro、vim 的自动切换这类工具把输入法切走以后，WowType 在那个应用里会用不了、候选框留在屏幕上。现在被切走时，打了一半的拼音照原样上屏，候选框收起（#302、#363）。
           - macOS：v + 空格开着工具栏时，在微信、IntelliJ IDEA 里按数字、方向键不再打进输入框。工具栏开着时编辑区会留着一个 v，收起工具栏时一起收掉（#314）。
           - Windows：开机时当前输入法就是 WowType，Chrome 里也能直接打字了；中英状态也同步给系统的输入指示器（#366、#367）。
+          - Windows：组字时松开 Shift 立即切英文；32 位 QQ、Chrome 等 Chromium 输入框收起旧候选后继续打英文。
           - 小键盘的点和 + - * / 一律打半角，选了全角标点也一样；以前 macOS、Windows 上小键盘的点会打成「。」（#364）。
           - 符号面板（v + 空格 →「符号」）补了带圈数字 0 到 50、实心圈、括号数字、带点数字、大小写罗马数字，还有更多货币、数学、箭头符号。打 quan 列出一整组带圈数字，打 quan6 或 liuhao 出 ⑥（#347、#352）。
           - 数字后面打的逗号照旧是半角（1,000）；紧接着退格删掉、再按一次，出的是中文的「，」。点、冒号这些数字后面保持半角的符号也一样（#336、#351）。

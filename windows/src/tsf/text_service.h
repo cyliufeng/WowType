@@ -129,14 +129,14 @@ private:
         bool eaten = false;
     };
 
-    void sync();
+    void sync(bool checkDictionaries = true);
     bool processKeyDown(ITfContext *context, WPARAM wParam, LPARAM lParam);
     bool processKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam);
     /// 语音键：是就交给 VoiceInput（返回吃没吃），不是返回 nullopt。
     std::optional<bool> voiceKey(ITfContext *context, WPARAM wParam, LPARAM lParam, bool down);
     void readSurroundings(ITfContext *context);
     /// 把排着的 ops_ 和候选框交给一个编辑会话做掉（能同步就同步）。
-    void flush(ITfContext *context);
+    void flush(ITfContext *context, bool synchronous = false);
     void applyOps(TfEditCookie ec, ITfContext *context);
     bool startComposition(TfEditCookie ec, ITfContext *context);
     void commitText(TfEditCookie ec, ITfContext *context, const std::wstring &text);
@@ -150,7 +150,7 @@ private:
     /// 换到别的窗口、别的应用（WindowMode，#254）：window 是现在输入框所在的顶层窗口，appChanged 是这个应用
     /// 刚拿回焦点（从别的应用切回来）。换了就按 WindowMode 定一次中 / 英（不弹提示）；打到一半的不动。
     void noteWindow(HWND window, bool appChanged);
-    void modeChanged();
+    void modeChanged(bool showHint = true);
     void showModeHint();
     void onTimer(UINT_PTR id);
     bool keyboardDisabled(ITfContext *context);

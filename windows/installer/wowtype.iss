@@ -115,11 +115,16 @@ OnlyOnTheseArchitectures=这个安装程序只能装在这些处理器的 Window
 [InstallDelete]
 ; 以前升级时换下来的旧文件：现在没人用了就删掉（还被用着的删不掉，留到下一次）
 Type: files; Name: "{app}\wowtype.dll.old-*"
+Type: files; Name: "{app}\wowtype-x86.dll.old-*"
 Type: files; Name: "{app}\wowtype-settings.exe.old-*"
 
 [Files]
 ; regserver：装好后调 DllRegisterServer（COM 类、简体中文的输入法配置、能力类别），卸载时先注销
 Source: "{#SourceDir}\wowtype.dll"; DestDir: "{app}"; Flags: ignoreversion regserver uninsrestartdelete
+#if Arch == "x64"
+; 32 位应用需要同架构的 COM 注册。输入法配置由上面的 64 位组件注册。
+Source: "{#SourceDir}\wowtype-x86.dll"; DestDir: "{app}"; Flags: 32bit ignoreversion regserver uninsrestartdelete
+#endif
 Source: "{#SourceDir}\wowtype-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs
@@ -138,6 +143,7 @@ Filename: "{app}\wowtype-settings.exe"; Parameters: "--disable-input"; RunOnceId
 
 [UninstallDelete]
 Type: files; Name: "{app}\wowtype.dll.old-*"
+Type: files; Name: "{app}\wowtype-x86.dll.old-*"
 Type: files; Name: "{app}\wowtype-settings.exe.old-*"
 
 [Code]
@@ -162,6 +168,9 @@ begin
   if CurStep = ssInstall then
   begin
     MoveAside('wowtype.dll');
+#if Arch == "x64"
+    MoveAside('wowtype-x86.dll');
+#endif
     MoveAside('wowtype-settings.exe');
   end;
 end;

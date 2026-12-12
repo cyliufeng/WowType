@@ -58,6 +58,8 @@ public:
     std::string committed;
     std::string marked;
     int markedCursor = 0;
+    int markedUpdates = 0;
+    int candidateUpdates = 0;
     std::optional<CandidatePage> page;
     bool translationAllowed = true;
 
@@ -66,10 +68,12 @@ public:
         marked.clear();
     }
     void setMarkedText(const std::string &text, int cursorBytes) override {
+        ++markedUpdates;
         marked = text;
         markedCursor = cursorBytes;
     }
     void showCandidates(const CandidatePage *p) override {
+        ++candidateUpdates;
         if (p) {
             page = *p;
         } else {
@@ -943,6 +947,9 @@ int main(int argc, char **argv) {
         c->handle(KeyInput::key(keysym::down));
         c->handle(KeyInput::key(keysym::up));
         check(!client->page->expanded && c->isComposing(), "第一行再按上键收起面板");
+        c->handle(KeyInput::key(keysym::down));
+        check(!c->shiftChanged(true, false, 1000, false) && client->page && !client->page->expanded,
+              "按下 Shift 立即收起展开面板，保留拼音");
     }
     {
         auto [c, client] = fresh();
@@ -1019,10 +1026,15 @@ int main(int argc, char **argv) {
         // 单按 Shift：打到一半切英文，字母原样上屏
         auto [c, client] = fresh();
         type(*c, "ni");
+        const int markedUpdates = client->markedUpdates;
+        const int candidateUpdates = client->candidateUpdates;
         check(!c->shiftChanged(true, false, 1000, false), "按下 Shift 不切");
         check(!c->shiftChanged(false, false, 1200, false) && c->isComposing(),
               "0.2 秒内松开算单按：先等双击（#253），拼音还在");
-        check(settleShift(*c, 1600) && c->mode() == Composer::Mode::English && client->committed == "ni",
+        check(!settleShift(*c, 1549) && client->markedUpdates == markedUpdates &&
+                  client->candidateUpdates == candidateUpdates,
+              "等待双击时 Shift 按下、松开和提前唤醒都不重复刷新编辑区或候选框");
+        check(settleShift(*c, 1550) && c->mode() == Composer::Mode::English && client->committed == "ni",
               "没有第二下：到时间切英文并上屏 ni", client->committed);
         check(!c->handle(KeyInput::character('a')), "英文模式字母交给应用");
         c->shiftChanged(true, false, 2000, false);
@@ -1046,8 +1058,8 @@ int main(int argc, char **argv) {
         c->onTranslatePoll = [&polled](uint32_t ms) { polled = ms; };
         type(*c, "ni");
         c->shiftChanged(true, false, 1000, false);
-        check(!c->shiftChanged(false, false, 1080, false) && polled > 0 && polled <= 400,
-              "单按以后叫外壳排定时器", std::to_string(polled));
+        check(!c->shiftChanged(false, false, 1080, false) && polled == 350,
+              "单按以后叫外壳在双击截止时间唤醒", std::to_string(polled));
         c->shiftChanged(true, false, 1250, false);
         check(!c->shiftChanged(false, false, 1330, false), "间隔以内的第二下也不切");
         check(!settleShift(*c, 3000) && c->mode() == Composer::Mode::Chinese && c->isComposing() &&
@@ -1074,6 +1086,21 @@ int main(int argc, char **argv) {
               "第二下松开也马上切");
     }
     {
+        Config config;
+        config.setValue("ShiftSwitchImmediately", "True");
+        auto [c, client] = fresh(config);
+        uint32_t wake = 0;
+        c->onTranslatePoll = [&wake](uint32_t ms) { wake = ms; };
+        type(*c, "ni");
+        c->shiftChanged(true, false, 1000, false);
+        check(c->shiftChanged(false, false, 1080, false) && c->mode() == Composer::Mode::English &&
+                  client->committed == "ni" && client->marked.empty() && !client->page && wake == 0,
+              "立即切换开启：组字时松开 Shift 在同一次按键中上屏并切英文", client->committed);
+        c->shiftChanged(true, false, 1150, false);
+        check(c->shiftChanged(false, false, 1230, false) && c->mode() == Composer::Mode::Chinese,
+              "立即切换开启：快速再按 Shift 立即切回中文");
+    }
+    {
         // #191：互译只翻一句（TranslateOneShot）。翻译器填了地址和模型就算能翻（这里连不上，不等译文：
         // 译文上屏以后回去在核心的会话测试、fcitx5 按键测试里测）
         WowtypeTranslator *translator = wowtype_translate_new();
@@ -1081,6 +1108,7 @@ int main(int argc, char **argv) {
         Config config;
         config.setValue("Translate", "True");
         config.setValue("TranslateOneShot", "True");
+        config.setValue("ShiftSwitchImmediately", "True"); // 双击互译优先
         auto [c, client] = fresh(config);
         c->setTranslator(translator);
         std::vector<std::string> seen;
@@ -1119,6 +1147,7 @@ int main(int argc, char **argv) {
         check(doubleTap(8000) && c->mode() == M::Chinese, "#191：「译」里再双击回中文");
         // 关着：双击两下都不算，单按照旧 中 → 英 → 译
         config.setValue("TranslateOneShot", "False");
+        config.setValue("ShiftSwitchImmediately", "False");
         c->apply(config);
         doubleTap(9000);
         check(!settleShift(*c, 10000) && c->mode() == M::Chinese, "#191：关着时双击 Shift 两下抵掉，还是中文");

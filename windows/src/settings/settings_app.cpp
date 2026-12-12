@@ -165,7 +165,7 @@ const std::vector<Page> &pages() {
     static const std::vector<Page> p = {
         {L"常规", {"InputScheme", "ShuangpinScheme", "ShuangpinShowKeys", "ShuangpinAbbrev", "WubiAutoCommit", "WubiHint",
                    // 默认状态（和 Linux、macOS 设置一样，#254）：换窗口时的中 / 英、全角还是半角标点
-                   "WindowMode", "PunctuationStyle", "InitialMode", "ShiftToggle", "ToggleKey", "Traditional",
+                   "WindowMode", "PunctuationStyle", "InitialMode", "ShiftToggle", "ShiftSwitchImmediately", "ToggleKey", "Traditional",
                    "Lexicon", "TypingStats", "SettingsTheme", "SettingsAccent"}},
         {L"候选", {"CandidateLayout", "PageSize", "CandidateFontSize", "ArrowKeys", "PageKeysMinusEqual",
                    "PageKeysBracket", "PageKeysCommaPeriod", "PageKeysTab", "SelectKeys", "PickChar", "Association"}},
@@ -200,6 +200,7 @@ const std::map<std::string, std::wstring> &labels() {
         {"WindowMode", L"默认中/英文（换到新窗口、新应用时）"},
         {"InitialMode", L"切到 WowType 时"},
         {"ShiftToggle", L"单按 Shift 切换中 / 英"},
+        {"ShiftSwitchImmediately", L"组字时松开 Shift 立即切换（双击互译优先）"},
         {"ToggleKey", L"另设切换中 / 英的快捷键"},
         {"Traditional", L"输出繁体字"},
         {"Lexicon", L"词库文件（留空用自带的）"},

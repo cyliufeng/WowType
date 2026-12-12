@@ -23,12 +23,14 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw '要用管理员身份运行（注册输入法要写 HKEY_LOCAL_MACHINE）'
 }
 
-function Invoke-Regsvr32([string[]]$arguments) {
-    $p = Start-Process -FilePath "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList $arguments -Wait -PassThru
+function Invoke-Regsvr32([string[]]$arguments, [switch]$X86) {
+    $systemDir = if ($X86) { 'SysWOW64' } else { 'System32' }
+    $p = Start-Process -FilePath "$env:SystemRoot\$systemDir\regsvr32.exe" -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "regsvr32 $($arguments -join ' ') 失败：$($p.ExitCode)" }
 }
 
 $dll = Join-Path $Target 'wowtype.dll'
+$dllX86 = Join-Path $Target 'wowtype-x86.dll'
 $startMenuLink = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\WowType 设置.lnk'
 
 if ($Uninstall) {
@@ -36,7 +38,10 @@ if ($Uninstall) {
     if (Test-Path $settings) {
         Start-Process $settings -ArgumentList '--disable-input' -Wait
     }
-    if (Test-Path $dll) {
+    if (Test-Path -LiteralPath $dllX86) {
+        Invoke-Regsvr32 @('/u', '/s', "`"$dllX86`"") -X86
+    }
+    if (Test-Path -LiteralPath $dll) {
         Invoke-Regsvr32 @('/u', '/s', "`"$dll`"")
     }
     Remove-Item -Force $startMenuLink -ErrorAction SilentlyContinue
@@ -54,21 +59,29 @@ foreach ($f in @('wowtype.dll', 'data\lexicon.tsv', 'data\english.txt')) {
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Target 'data') | Out-Null
-# 上次换下来的旧 DLL：现在没人用了就删掉
-Get-ChildItem -Path $Target -Filter 'wowtype.dll.old-*' -ErrorAction SilentlyContinue | ForEach-Object {
-    try { Remove-Item -Force $_.FullName } catch {}
+$installX86 = Test-Path -LiteralPath (Join-Path $source 'wowtype-x86.dll')
+$components = @('wowtype.dll')
+if ($installX86) { $components += 'wowtype-x86.dll' }
+foreach ($name in $components) {
+    Get-ChildItem -LiteralPath $Target -Filter "$name.old-*" -ErrorAction SilentlyContinue | ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+    }
+    $destination = Join-Path $Target $name
+    if (Test-Path -LiteralPath $destination) {
+        # 被应用载入着的 DLL 不能覆盖，但能改名。
+        Rename-Item -LiteralPath $destination -NewName ("$name.old-" + (Get-Date -Format 'yyyyMMddHHmmss'))
+    }
+    Copy-Item -Force -LiteralPath (Join-Path $source $name) -Destination $destination
 }
-if (Test-Path $dll) {
-    # 被应用载入着的 DLL 不能覆盖，但能改名
-    Rename-Item -Path $dll -NewName ("wowtype.dll.old-" + (Get-Date -Format 'yyyyMMddHHmmss'))
-}
-Copy-Item -Force (Join-Path $source 'wowtype.dll') $dll
 Copy-Item -Force -Recurse (Join-Path $source 'data\*') (Join-Path $Target 'data')
 foreach ($f in @('wowtype-settings.exe', 'install.ps1', 'LICENSE', 'README.txt')) {
     if (Test-Path (Join-Path $source $f)) { Copy-Item -Force (Join-Path $source $f) $Target }
 }
 
 Invoke-Regsvr32 @('/s', "`"$dll`"")
+if ($installX86) {
+    Invoke-Regsvr32 @('/s', "`"$dllX86`"") -X86
+}
 # 加进当前用户的键盘列表（和安装程序一样）
 $settings = Join-Path $Target 'wowtype-settings.exe'
 if (Test-Path $settings) {

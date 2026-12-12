@@ -140,7 +140,7 @@ public:
     /// 处理一次按下；返回 true 表示吃掉了这个键（不交给应用）。
     bool handle(const KeyInput &key);
     /// Shift 的按下 / 松开。这一下切了模式时返回 true。right 是右 Shift。nowMs 是单调时钟（和 clock 同一个）。
-    /// 单按先不切（双击 Shift 不切换，#253）：会话叫 onTranslatePoll 排定时器，到时间没有第二下在
+    /// 识别双击且有未上屏的字时，单按先等第二下。会话叫 onTranslatePoll 排定时器，到时间没有第二下在
     /// pollTranslation 里切；之前按了别的键时在那个键里先切（mode() 变了，外壳照常更新提示）。
     bool shiftChanged(bool down, bool otherModifiers, uint64_t nowMs, bool right);
     /// 别的修饰键按下了（Ctrl、Alt、Win）：这次 Shift 不算单按（等双击的那一下单按先切）。
@@ -213,7 +213,9 @@ private:
     /// 上一次 applyFrame 以后的模式：离开「译」的 frame 里上屏的照「译」记统计
     Mode appliedMode_ = Mode::Chinese;
     bool associationShown_ = false;
+    bool expandedShown_ = false;
     bool pairing_ = false;
+    bool translateConfigured_ = false;
 };
 
 /// 单调时钟（毫秒）。

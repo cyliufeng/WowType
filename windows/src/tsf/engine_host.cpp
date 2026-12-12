@@ -144,10 +144,13 @@ void EngineHost::loadConfig() {
     }
 }
 
-void EngineHost::checkForChanges() {
+void EngineHost::checkForChanges(bool checkDictionaries) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (configGeneration_ == 0 || !sameStamp(fileStamp(configPath()), configStamp_)) {
         loadConfig();
+    }
+    if (!checkDictionaries) {
+        return;
     }
     if (WowtypeEngineHandle *engine = engine_.load()) {
         // 别的应用进程刚存过学到的词：合并进来；自己攒着没存的、隔了一会儿了：存

@@ -274,8 +274,8 @@ void CandidateWindow::show(const CandidatePage &page, const RECT &anchor, int fo
         target_->Resize(D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h)));
         target_->SetDpi(static_cast<float>(dpi), static_cast<float>(dpi));
     }
+    // 让消息循环绘制，避免按键回调同步等待 Direct2D 画完。
     InvalidateRect(hwnd_, nullptr, FALSE);
-    UpdateWindow(hwnd_);
 }
 
 void CandidateWindow::hide() {

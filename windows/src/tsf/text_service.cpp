@@ -37,11 +37,9 @@ HWND topLevelWindow(ITfDocumentMgr *focus) {
     return window ? GetAncestor(window, GA_ROOT) : nullptr;
 }
 
-constexpr UINT_PTR kTranslateTimer = 1;
+constexpr UINT_PTR kSessionTimer = 1;
 constexpr UINT_PTR kModeHintTimer = 2;
 constexpr UINT_PTR kVoiceTimer = 3;
-/// 互译时每 50 毫秒取一次结果（和 macOS 一样）
-constexpr UINT kTranslatePollMs = 50;
 /// 切到中 / 英 / 译以后在光标下面亮一下的提示
 constexpr UINT kModeHintMs = 1000;
 
@@ -286,9 +284,9 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
         EngineHost::instance().recordCommit(text, source, scheme, index, around_.password);
     };
     composer_->sampleClipboard = [] { EngineHost::instance().sampleClipboard(); };
-    composer_->onTranslatePoll = [this](uint32_t) {
+    composer_->onTranslatePoll = [this](uint32_t delayMs) {
         if (window_) {
-            window_->setTimer(kTranslateTimer, kTranslatePollMs);
+            window_->setTimer(kSessionTimer, delayMs);
         }
     };
     configGeneration_ = 0;
@@ -329,7 +327,7 @@ STDMETHODIMP TextService::Deactivate() {
     endComposition();
     if (window_) {
         window_->killTimer(kVoiceTimer);
-        window_->killTimer(kTranslateTimer);
+        window_->killTimer(kSessionTimer);
         window_->killTimer(kModeHintTimer);
         window_->hide();
     }
@@ -372,10 +370,10 @@ STDMETHODIMP TextService::Deactivate() {
 
 // ---------------------------------------------------------------- 跟上设置、引擎
 
-void TextService::sync() {
+void TextService::sync(bool checkDictionaries) {
     auto &host = EngineHost::instance();
     host.ensureLoading();
-    host.checkForChanges();
+    host.checkForChanges(checkDictionaries);
     if (!composer_) {
         return;
     }
@@ -549,7 +547,9 @@ bool TextService::processKeyDown(ITfContext *context, WPARAM wParam, LPARAM lPar
     if (context) {
         focusContext_ = context;
     }
-    sync();
+    const bool shift = isShift(wParam);
+    // Shift 仍然读最新的切换设置，词库合并、自定义词载入留给普通按键。
+    sync(!shift);
     if (keyboardDisabled(context) || !keyboardOpen()) {
         return false;
     }
@@ -566,16 +566,23 @@ bool TextService::processKeyDown(ITfContext *context, WPARAM wParam, LPARAM lPar
     if (const auto voice = voiceKey(context, wParam, lParam, true)) {
         return *voice;
     }
-    if (isShift(wParam)) {
+    if (shift) {
         // Shift 的按下交给会话判断单按；按住不放的自动重复不算（会话不重新计时）。修饰键永远交给应用
+        const bool hadPendingText = composer_->hasPendingText();
         if (!repeat) {
             composer_->shiftChanged(true, otherModifiersHeld(), monotonicMs(), isRightShift(wParam, lParam));
         }
-        if (composer_->mode() != modeBefore) {
+        const bool changed = composer_->mode() != modeBefore;
+        if (changed) {
             // 过了双击间隔才按下 Shift（定时器晚了）：等着的那一下单按在这里切（#253）
-            modeChanged();
+            modeChanged(!hadPendingText);
+            if (hadPendingText && window_) {
+                window_->killTimer(kModeHintTimer);
+                modeHint_ = false;
+                window_->hide();
+            }
         }
-        flush(context);
+        flush(context, changed && hadPendingText);
         return false;
     }
     if (isModifierKey(virtualKey)) {
@@ -637,9 +644,18 @@ bool TextService::processKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam
     if (!isShift(wParam)) {
         return false;
     }
-    // 单按 Shift 在松开时才算：打到一半切英文时会话把打的字母放进 commit
+    // 单按 Shift 在松开时才算：打到一半切英文时会话把打的字母放进 commit。
+    const bool hadPendingText = composer_->hasPendingText();
     if (composer_->shiftChanged(false, otherModifiersHeld(), monotonicMs(), isRightShift(wParam, lParam))) {
-        modeChanged();
+        modeChanged(!hadPendingText);
+        if (hadPendingText && window_) {
+            // Chromium 可能延后编辑会话。先收起旧候选，避免模式已经切英文但候选还留在屏幕上。
+            window_->killTimer(kModeHintTimer);
+            modeHint_ = false;
+            window_->hide();
+        }
+        flush(context, hadPendingText);
+        return false;
     }
     flush(context);
     return false;
@@ -863,7 +879,7 @@ bool TextService::deletePair() {
 
 // ---------------------------------------------------------------- 编辑会话里改文字
 
-void TextService::flush(ITfContext *context) {
+void TextService::flush(ITfContext *context, bool synchronous) {
     if (ops_.empty() && !pageDirty_) {
         return;
     }
@@ -878,11 +894,25 @@ void TextService::flush(ITfContext *context) {
     }
     ComPtr<TextService> self(this);
     ComPtr<ITfContext> target(context);
-    EditSession::run(context, clientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, [self, target](TfEditCookie ec) {
+    const auto body = [self, target](TfEditCookie ec) {
         std::lock_guard<std::recursive_mutex> lock(EngineHost::instance().mutex());
         self->applyOps(ec, target.Get());
         return S_OK;
-    });
+    };
+    if (synchronous) {
+        bool applied = false;
+        EditSession::run(context, clientId_, TF_ES_SYNC | TF_ES_READWRITE,
+                         [body, &applied](TfEditCookie ec) {
+                             const HRESULT hr = body(ec);
+                             applied = true;
+                             return hr;
+                         });
+        if (applied) {
+            return;
+        }
+        // 应用不接受同步锁时继续排异步编辑会话，保留待上屏文字。
+    }
+    EditSession::run(context, clientId_, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, body);
 }
 
 void TextService::applyOps(TfEditCookie ec, ITfContext *context) {
@@ -1107,7 +1137,7 @@ void TextService::endComposition() {
     composer_->commitComposition();
     flush(context.Get());
     if (window_) {
-        window_->killTimer(kTranslateTimer);
+        window_->killTimer(kSessionTimer);
         window_->hide();
     }
     page_.reset();
@@ -1201,12 +1231,14 @@ STDMETHODIMP TextService::GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttrib
 
 // ---------------------------------------------------------------- 模式、任务栏按钮、定时器
 
-void TextService::modeChanged() {
+void TextService::modeChanged(bool showHint) {
     setConversionMode();
     if (langBar_) {
         langBar_->update();
     }
-    showModeHint();
+    if (showHint) {
+        showModeHint();
+    }
 }
 
 void TextService::showModeHint() {
@@ -1243,9 +1275,10 @@ void TextService::onTimer(UINT_PTR id) {
         flush(currentContext());
         return;
     }
-    if (id == kTranslateTimer) {
+    if (id == kSessionTimer) {
+        // Shift 按双击截止时间唤醒，互译按会话返回的间隔继续轮询。
+        window_->killTimer(kSessionTimer);
         if (!composer_) {
-            window_->killTimer(kTranslateTimer);
             return;
         }
         const Composer::Mode modeBefore = composer_->mode();
@@ -1254,10 +1287,10 @@ void TextService::onTimer(UINT_PTR id) {
             // 单按 Shift 等双击等到了时间（#253）：这时才切，任务栏和提示跟上
             modeChanged();
         }
-        flush(currentContext());
-        if (wake == 0) {
-            window_->killTimer(kTranslateTimer);
+        if (wake > 0) {
+            window_->setTimer(kSessionTimer, wake);
         }
+        flush(currentContext());
     }
 }
 

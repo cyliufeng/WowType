@@ -183,7 +183,10 @@ bool Composer::handle(const KeyInput &key) {
 }
 
 bool Composer::shiftChanged(bool down, bool otherModifiers, uint64_t nowMs, bool right) {
-    configure(); // 翻译器可能刚配好：「译」这一档跟着
+    // 翻译器就绪状态变了才重配。普通 Shift 按下和松开都不用重画正在显示的拼音和候选。
+    if (translateAvailable() != translateConfigured_) {
+        configure();
+    }
     WowtypeKey raw{};
     raw.size = sizeof(WowtypeKey);
     raw.keysym = right ? keysym::shiftRight : keysym::shiftLeft;
@@ -196,6 +199,10 @@ bool Composer::shiftChanged(bool down, bool otherModifiers, uint64_t nowMs, bool
         onTranslatePoll(frame->wake_after_ms);
     }
     if (!frame || !frame->mode_changed) {
+        // 按下 Shift 可能收起展开面板，及时把普通候选页画出来。
+        if (frame && expandedShown_ && frame->panel != WOWTYPE_PANEL_EXPANDED) {
+            refresh();
+        }
         return false;
     }
     // 打到一半切英文：会话把已选的词 + 打的字母放进了 frame；离开「译」时是攒着的原文
@@ -374,12 +381,13 @@ void Composer::configure() {
     c.auto_space = config_.autoSpaceFlags();
     c.shift_toggle = config_.shiftToggle();
     c.shift_tap_ms = 0;
-    // 双击 Shift 不切换（#253）：等着的单按在 pollTranslation、observe 的 frame 里切，都跟着 mode_changed
-    c.shift_double_tap = 1;
-    c.translate_mode = translateAvailable();
+    translateConfigured_ = translateAvailable();
+    c.translate_mode = translateConfigured_;
     c.translate_key = config_.translateModeKey().has_value();
     // 互译只翻一句（#191）：双击 Shift 进「译」，翻完回去的 frame 可能在 pollTranslation 里，TSF 比对模式跟上
     c.translate_one_shot = config_.flag("TranslateOneShot");
+    // 双击互译用同一个识别窗口；打开它时仍然识别双击。
+    c.shift_double_tap = !config_.flag("ShiftSwitchImmediately") || (c.translate_mode && c.translate_one_shot);
     c.toolbar = config_.flag("Toolbar");
     c.clipboard_history = config_.flag("ClipboardHistory");
     c.shuangpin_keys = config_.flag("ShuangpinShowKeys");
@@ -544,6 +552,7 @@ void Composer::refresh() {
     if (!client_) {
         return;
     }
+    expandedShown_ = false;
     if (openPanel() != Panel::None) {
         drawTool();
         return;
@@ -595,6 +604,7 @@ std::optional<CandidatePage> Composer::candidatePage(const WowtypeFrame *frame) 
     page.hasPrev = frame->has_prev != 0;
     page.hasNext = frame->has_next != 0;
     page.expanded = frame->panel == WOWTYPE_PANEL_EXPANDED;
+    expandedShown_ = page.expanded;
     page.vertical = !config_.horizontal();
     page.labels = !(frame->panel == WOWTYPE_PANEL_ASSOCIATION && frame->cand_cursor < 0);
     return page;

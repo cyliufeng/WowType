@@ -111,6 +111,10 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **ppv) {
 STDAPI DllCanUnloadNow() { return dllRefCount() == 0 ? S_OK : S_FALSE; }
 
 STDAPI DllRegisterServer() {
+#ifdef WOWTYPE_TSF_X86_COMPANION
+    // 32 位应用用自己的 COM 注册；输入法配置和类别由 64 位组件注册，两种进程共用。
+    return registerServer();
+#else
     ComScope com;
     HRESULT hr = registerServer();
     if (SUCCEEDED(hr)) {
@@ -128,12 +132,15 @@ STDAPI DllRegisterServer() {
         unregisterServer();
     }
     return hr;
+#endif
 }
 
 STDAPI DllUnregisterServer() {
+#ifndef WOWTYPE_TSF_X86_COMPANION
     ComScope com;
     unregisterCategories();
     unregisterProfile();
+#endif
     unregisterServer();
     return S_OK;
 }

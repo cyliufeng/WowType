@@ -30,6 +30,10 @@ Windows 外壳只做平台的事：把按键翻成会话的键码、照会话给
 互译和 Linux 一样用系统的 `curl` 发请求：Windows 10 1803 起系统自带 `C:\Windows\System32\curl.exe`，`-K -`（从标准输入读配置）
 CI 上的核心测试会真的起 `curl.exe` 对着本机的假服务跑一遍。
 
+没在组字时，单按 Shift 松开即切换。组字时，默认留出 350 毫秒识别双击。紧接着输入其他键时，会先切换再处理该键。
+想在组字时也一松开就切换，可在「WowType 设置 → 常规」勾选「组字时松开 Shift 立即切换」并保存。
+此时每次单按都会切换。互译已配好且启用了「双击 Shift 单次互译」时，仍会等待双击。
+
 ## 编译
 
 要 Visual Studio 2022（带「使用 C++ 的桌面开发」）、CMake 3.21+、Rust（`x86_64-pc-windows-msvc`）。在「x64 Native Tools Command Prompt」里：
@@ -45,6 +49,8 @@ cmake --build build\windows --config Release
 `wowtype-windows-config-dump.exe`（设置契约：`python scripts\test-config-contract.py --windows build\windows\Release\wowtype-windows-config-dump.exe`）。
 核心和 DLL 都静态链 C 运行库，DLL 不依赖 VC++ 运行库。不想自己编的话，用 CI 的 `windows-x64` artifact 里的安装包（见下面）。
 
+要打 x64 安装包，还需编一份给 32 位应用用的 DLL。构建 Rust 核心时加 `--target i686-pc-windows-msvc`，用 CMake 的 `-A Win32` 编到另一个目录，再把这份 `wowtype.dll` 作为 `windows/package.sh` 的第四个参数。
+
 和平台无关的部分（组字、设置、按键翻译）在 Linux 上也能测：`windows/test.sh`（要 `c++` 和 Python 3）。
 
 ## 装上试试
@@ -57,6 +63,7 @@ cmake --build build\windows --config Release
 SmartScreen 会提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。静默安装：`setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`。
 CI 每次都在 runner 上静默装一遍、建一个文本服务对象、在 DLL 被用着时升级一遍、再卸载，检查注册表、开始菜单和卸载项；
 发版时 x64 的安装程序进 Release（ARM64 的在 `windows-arm64` artifact 里，没有在真机上试过，不进 Release）。
+x64 安装包同时注册 32 位组件，让旧版 QQ 等 32 位应用也能加载 WowType。升级后从系统托盘完全退出 QQ 再打开。
 
 **用 zip**（开发、试用）：CI 每次跑完都有一个 `windows-x64` 的 artifact，里面是 `WowType-<版本>-windows-x64.zip`
 （`windows/package.sh` 打的：`wowtype.dll`、`data\` 下的词库和许可证、`install.ps1`）。解开以后，以管理员身份打开 PowerShell，进到解开的目录：

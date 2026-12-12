@@ -43,16 +43,17 @@ add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/EHsc;/permissive-;/wd
 # synchronization 是 Rust 标准库的锁用的 WaitOnAddress / WakeByAddress*
 set(CORE_SYSTEM_LIBS kernel32 ntdll userenv ws2_32 dbghelp legacy_stdio_definitions advapi32 bcrypt synchronization)
 if(NOT WOWTYPE_CORE_EXTRA_LIBS)
-  # 语音（cpal 的 WASAPI）经 windows crate 调系统 API，导入库在 windows_x86_64_msvc 这个 crate 里
+  # 语音（cpal 的 WASAPI）经 windows crate 调系统 API，导入库按目标架构选。
   if(DEFINED ENV{CARGO_HOME})
     set(cargo_home "$ENV{CARGO_HOME}")
   else()
     set(cargo_home "$ENV{USERPROFILE}/.cargo")
   endif()
   file(TO_CMAKE_PATH "${cargo_home}" cargo_home)
-  # x64 和 ARM64（cmake -A ARM64）各有各的导入库
   if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
     set(windows_crate windows_aarch64_msvc)
+  elseif(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(windows_crate windows_i686_msvc)
   else()
     set(windows_crate windows_x86_64_msvc)
   endif()
@@ -92,11 +93,13 @@ add_library(wowtype SHARED
   src/tsf/wowtype.rc)
 target_link_libraries(wowtype PRIVATE wowtype_common "${WOWTYPE_CORE_LIB}" ${CORE_SYSTEM_LIBS}
   d2d1 dwrite dwmapi ole32 oleaut32 uuid user32 gdi32 shell32 advapi32 winhttp bcrypt)
-target_compile_definitions(wowtype PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:WOWTYPE_VERSION=\"${WOWTYPE_VERSION}\">")
 target_compile_definitions(wowtype PRIVATE
-  "$<$<COMPILE_LANGUAGE:RC>:WOWTYPE_VERSION_NUM=${WOWTYPE_VERSION_NUM}>"
-  "$<$<COMPILE_LANGUAGE:RC>:WOWTYPE_VERSION_STR=\"${WOWTYPE_VERSION}\">")
-
+  "WOWTYPE_VERSION=\"${WOWTYPE_VERSION}\""
+  "WOWTYPE_VERSION_NUM=${WOWTYPE_VERSION_NUM}"
+  "WOWTYPE_VERSION_STR=\"${WOWTYPE_VERSION}\"")
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+  target_compile_definitions(wowtype PRIVATE WOWTYPE_TSF_X86_COMPANION)
+endif()
 # 设置窗口：单独的进程，读写 wowtype.conf、custom.tsv、translate.key
 add_executable(wowtype-settings WIN32 src/settings/settings_app.cpp src/win/updater.cpp src/settings/settings.rc)
 # 自定义词页要核心整理编码、猜拼音（wowtype_custom_code、wowtype_guess_pinyin）
